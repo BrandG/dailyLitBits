@@ -1,5 +1,6 @@
 from google import genai
 from google.genai import types
+import anthropic
 import config
 import time
 import random
@@ -9,10 +10,89 @@ import re
 # Use the recommended model name for the new SDK
 GENAI_MODEL_NAME = config.GEMINI_MODEL
 
+# AI_PROVIDER picks who writes recaps, blurbs and recommendations. Prompts are
+# shared; only the call differs. Gemini stays the default so that changing
+# provider is a deliberate .env edit, not a side effect of an upgrade.
+PROVIDER = config.AI_PROVIDER
+
 # Initialize client if API key is present
 client = None
 if config.GEMINI_API_KEY:
     client = genai.Client(api_key=config.GEMINI_API_KEY)
+
+claude = None
+if config.ANTHROPIC_API_KEY:
+    # The SDK retries 429s and 5xx itself, with backoff; five attempts rides
+    # out a rate-limit burst during a long recap backfill.
+    claude = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY, max_retries=5)
+
+# Token use of the most recent Claude call, for tools/recap_trial.py.
+# output_tokens includes thinking, which is billed as output.
+last_usage = {}
+
+# Server-side refusal fallback exists for Opus and Sonnet, not for Haiku 5.5
+# (there, a fallbacks list is a 400 and "default" does nothing).
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+def _claude_complete(prompt, model=None, max_tokens=16000):
+    """One Claude call. Returns the text, or None on a refusal or any error.
+
+    None is what the Gemini path returns for a blocked prompt, so a declined
+    chunk is skipped and the recap chain carries on, as it does for Gemini's
+    PROHIBITED_CONTENT. Effort is the thinking control on current models
+    (thinking cannot be turned off on Sonnet/Opus 5.6); low suits a
+    two-sentence summary and keeps billed thinking small.
+    """
+    global last_usage
+    if not claude:
+        print("   [AI Error] No ANTHROPIC_API_KEY found or client not initialized.")
+        return None
+
+    model = model or config.ANTHROPIC_MODEL
+    params = dict(
+        model=model,
+        max_tokens=max_tokens,
+        output_config={"effort": config.ANTHROPIC_EFFORT},
+        messages=[{"role": "user", "content": prompt}],
+    )
+    try:
+        if "haiku" in model:
+            response = claude.messages.create(**params)
+        else:
+            response = claude.beta.messages.create(
+                betas=[FALLBACK_BETA], fallbacks="default", **params)
+    except anthropic.APIStatusError as e:
+        print(f"   [AI Error] Claude {e.status_code}: {e.message}")
+        return None
+    except anthropic.APIConnectionError as e:
+        print(f"   [AI Error] Claude connection failed: {e}")
+        return None
+
+    last_usage = {"input_tokens": response.usage.input_tokens,
+                  "output_tokens": response.usage.output_tokens,
+                  "model": response.model}
+
+    if response.stop_reason == "refusal":
+        category = getattr(response.stop_details, "category", None)
+        print(f"   [AI Blocked] Claude refusal ({category}): skipping this chunk.")
+        return None
+
+    text = "".join(b.text for b in response.content if b.type == "text").strip()
+    if not text:
+        print(f"   [AI Error] Claude returned no text (stop_reason {response.stop_reason}).")
+        return None
+    return text
+
+
+def complete(prompt):
+    """Plain text completion on whichever provider is configured."""
+    if PROVIDER == "anthropic":
+        return _claude_complete(prompt)
+    if not client:
+        return None
+    response = client.models.generate_content(model=GENAI_MODEL_NAME, contents=prompt)
+    return response.text.strip() if response.text else None
 
 # Define safety settings for the new SDK
 SAFETY_SETTINGS = [
@@ -22,9 +102,13 @@ SAFETY_SETTINGS = [
     types.SafetySetting(category='HARM_CATEGORY_DANGEROUS_CONTENT', threshold='BLOCK_NONE'),
 ]
 
-def generate_recap(current_text_chunk, previous_recap=None):
-    if not client:
-        print("   [AI Error] No GEMINI_API_KEY found or client not initialized.")
+def generate_recap(current_text_chunk, previous_recap=None, model=None):
+    """A 'story so far' through this chunk. model names a Claude model to use
+    regardless of AI_PROVIDER, which is how tools/recap_trial.py compares."""
+    use_claude = PROVIDER == "anthropic" or model is not None
+    if not (claude if use_claude else client):
+        key = "ANTHROPIC_API_KEY" if use_claude else "GEMINI_API_KEY"
+        print(f"   [AI Error] No {key} found or client not initialized.")
         return None
 
     # Prepare Prompt
@@ -57,6 +141,9 @@ def generate_recap(current_text_chunk, previous_recap=None):
         - Explain how the plot has advanced.
         - Start with "Previously:" or just the summary.
         """
+
+    if use_claude:
+        return _claude_complete(prompt, model=model)
 
     # --- RETRY LOGIC ---
     max_retries = 5
@@ -112,7 +199,7 @@ def get_recommendations(read_titles, available_books):
     Asks Gemini to pick 3 books from 'available_books' based on 'read_titles'.
     Returns a list of 3 book_ids.
     """
-    if not client:
+    if not (claude if PROVIDER == "anthropic" else client):
         return []
 
     # Convert available books to a lightweight text list for the prompt
@@ -139,11 +226,9 @@ def get_recommendations(read_titles, available_books):
     """
 
     try:
-        response = client.models.generate_content(
-            model=GENAI_MODEL_NAME,
-            contents=prompt
-        )
-        text = response.text.strip()
+        text = complete(prompt)
+        if not text:
+            return []
 
         # Cleanup: Remove markdown code blocks if Gemini adds them
         if text.startswith("```"):

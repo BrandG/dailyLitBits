@@ -488,6 +488,14 @@ can go whenever you next edit it.)
   retires these; `gemini-2.0-flash` was withdrawn and every AI feature
   returned 404 until this was changed. List what the key can see with
   `docker exec dailylitbits python tools/model_list.py`.
+- `AI_PROVIDER`: who writes recaps, blurbs and recommendations - `gemini`
+  (default) or `anthropic`. Switching leaves stored recaps alone; the chain
+  carries on with the new provider. Compare models first, without writing to
+  the database: `tools/recap_trial.py <model> --book pg11 --limit 40 --out /data/x.md`
+- `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` (default `claude-opus-5-6`; set it
+  explicitly, since this is one call per chunk), `ANTHROPIC_EFFORT` (default
+  `low`). Sonnet/Opus requests carry server-side refusal fallback; Haiku 5.5
+  has none, so a declined chunk is skipped like a Gemini block.
 - `JEV_API_KEY`: TypeSafe AI key for the acquisition adjudicator. **Unset is a
   supported state**: `acquire.py` then takes no book at all rather than taking
   every book. Shared with the Ricky project, so the two share a daily cap.

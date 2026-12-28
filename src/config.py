@@ -56,6 +56,16 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 # actually see with: docker exec dailylitbits python tools/model_list.py
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
+# Who writes recaps, blurbs and recommendations: "gemini" (default) or
+# "anthropic". Changing it does not touch recaps already stored; the chain
+# simply continues on the new provider.
+AI_PROVIDER = os.getenv("AI_PROVIDER", "gemini").strip().lower()
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
+# Set this explicitly in .env: the default is the most capable model, and the
+# price gap between Haiku and Opus is 40x on a one-call-per-chunk workload.
+ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-opus-5-6")
+ANTHROPIC_EFFORT = os.getenv("ANTHROPIC_EFFORT", "low")
+
 # Jev (TypeSafe AI). Judges library acquisition candidates the deterministic
 # filter cannot settle - see adjudicator.py. Unset is a supported state: the
 # acquisition job then refuses to take any book rather than taking them all.

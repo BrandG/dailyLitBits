@@ -160,7 +160,7 @@ def generate_blurb(title, author):
     """
     Asks Gemini to write a short hook for the book.
     """
-    if not ai_client:
+    if not (ai.claude if ai.PROVIDER == "anthropic" else ai_client):
         return None
 
     prompt = f"""
@@ -177,11 +177,9 @@ def generate_blurb(title, author):
     
     try:
         print(f"   [AI] Generating blurb for '{title}'...")
-        response = ai_client.models.generate_content(
-            model=GENAI_MODEL_NAME,
-            contents=prompt
-        )
-        blurb = response.text.strip()
+        blurb = ai.complete(prompt)
+        if not blurb:
+            return None
         print(f"        -> {blurb}")
         time.sleep(1.0)
         return blurb
