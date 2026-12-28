@@ -568,6 +568,11 @@ intact. Re-check it occasionally - that is the whole point.
 
 Located in `src/tools/`:
 - `admin.py`: promote / demote an admin, mint a one-hour `/admin` link, list users
+- `trim_license.py`: cut Gutenberg's end matter off stored books in place,
+  keeping recaps and reading positions. Reports unless `--apply`. Run
+  2026-12-28 on all 147 books: `clean_text()` had only searched the last 300
+  lines for the end marker, the license after it is ~350, so every book had
+  ~2,900 words of license appended and mailed to whoever read that far
 - `model_list.py`: List available Gemini models - run this first when an AI
   feature starts returning 404
 - `send_file_email.py`: Test email delivery

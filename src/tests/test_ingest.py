@@ -203,3 +203,45 @@ def test_a_fully_recapped_book_makes_no_calls(conn, book, monkeypatch):
 
     made, _ = ingest.generate_recaps_for_book(conn, book)
     assert made == 0
+
+
+# --- END MARKER: the license after it is longer than any fixed window ---
+
+LICENSE_LINES = ["Section 1. General Terms of Use and Redistributing Project",
+                 "Gutenberg electronic works", ""] * 150  # ~450 lines, like the real one
+
+
+def _book(body, footer_lines):
+    return "\n".join(
+        ["Title: A Book", "", "*** START OF THE PROJECT GUTENBERG EBOOK A BOOK ***", ""]
+        + body + footer_lines)
+
+
+def test_clean_text_drops_a_license_longer_than_300_lines():
+    # The real footer runs ~350 lines past the marker. The old code only
+    # looked in the last 300, missed it, and stored the whole license.
+    text = _book(["Chapter 1.", "", "THE END"],
+                 ["", "*** END OF THE PROJECT GUTENBERG EBOOK A BOOK ***", ""]
+                 + LICENSE_LINES)
+    cleaned = clean_text(text)
+    assert cleaned == "Chapter 1.\n\nTHE END"
+    assert "gutenberg" not in cleaned.lower()
+
+
+def test_clean_text_old_format_takes_the_earlier_end_line():
+    text = _book(["Story."],
+                 ["", "End of Project Gutenberg's A Book, by Someone", "",
+                  "*** END OF THIS PROJECT GUTENBERG EBOOK A BOOK ***", ""]
+                 + LICENSE_LINES)
+    assert clean_text(text) == "Story."
+
+
+def test_clean_text_keeps_the_word_gutenberg_in_the_story():
+    # Ulysses names a "Murtagh Gutenberg"; only the marker ends the book.
+    text = _book(["Murtagh Gutenberg and Captain Nemo.", "", "More story."],
+                 ["*** END OF THE PROJECT GUTENBERG EBOOK A BOOK ***"] + LICENSE_LINES)
+    assert clean_text(text) == "Murtagh Gutenberg and Captain Nemo.\n\nMore story."
+
+
+def test_find_end_marker_none_without_a_marker():
+    assert ingest.find_end_marker(["just", "a", "story"]) is None

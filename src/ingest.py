@@ -63,6 +63,37 @@ def extract_author(text):
     match = re.search(r'Author:\s+(.+)$', text, re.MULTILINE | re.IGNORECASE)
     return match.group(1).strip() if match else "Unknown Author"
 
+# The line that closes a Gutenberg text and opens its license. The strict form
+# is what every current file uses; the loose ones catch older files. Searched
+# for from the END of the whole text, never within a fixed window: the license
+# after the marker runs to ~350 lines, so the old "last 300 lines" window never
+# reached the marker and every book was stored with the full license appended
+# (and mailed to whoever got that far).
+END_MARKER_STRICT = re.compile(r"\*\*\* ?END OF (THE|THIS) PROJECT GUTENBERG", re.IGNORECASE)
+END_MARKERS_LOOSE = [
+    re.compile(r"End of (The |This )?Project Gutenberg", re.IGNORECASE),
+]
+
+
+def find_end_marker(lines):
+    """Index of the line where the book ends and Gutenberg's matter begins,
+    or None. Strict marker first, anywhere, last occurrence; then the loose
+    forms. Older files carry both an 'End of the Project Gutenberg EBook of X'
+    line and the strict one below it, and the earlier of those two would be
+    better still, so a loose match within a few lines above the strict one
+    wins."""
+    strict = next((i for i in range(len(lines) - 1, -1, -1)
+                   if END_MARKER_STRICT.search(lines[i])), None)
+    loose = next((i for i in range(len(lines) - 1, -1, -1)
+                  if any(m.search(lines[i]) for m in END_MARKERS_LOOSE)
+                  and (strict is None or i < strict)), None)
+    if strict is None:
+        return loose
+    if loose is not None and strict - loose <= 10:
+        return loose
+    return strict
+
+
 def clean_text(text):
     start_markers = [
         r"\
@@ -70,16 +101,9 @@ def clean_text(text):
         r"START OF THE PROJECT GUTENBERG",
         r"start of the project gutenberg",
     ]
-    end_markers = [
-        r"\
-* ?END OF (THE|THIS) PROJECT GUTENBERG.*",
-        r"End of (The )?Project Gutenberg",
-        r"End of the project gutenberg",
-    ]
 
     lines = text.splitlines()
     start_idx = 0
-    end_idx = len(lines)
 
     for i, line in enumerate(lines[:300]):
         for marker in start_markers:
@@ -88,12 +112,9 @@ def clean_text(text):
                 break
         if start_idx > 0: break
 
-    for i, line in enumerate(lines[::-1][:300]):
-        for marker in end_markers:
-            if re.search(marker, line, re.IGNORECASE):
-                end_idx = len(lines) - i - 1
-                break
-        if end_idx < len(lines): break
+    end_idx = find_end_marker(lines)
+    if end_idx is None or end_idx < start_idx:
+        end_idx = len(lines)
 
     return "\n".join(lines[start_idx:end_idx]).strip()
 
