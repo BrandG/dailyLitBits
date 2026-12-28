@@ -741,5 +741,16 @@ most likely a recipient). Backup taken first:
 never consented, so delete it (and the other `bak-pre-*` files from this incident) once
 it is clear nothing needs restoring.
 
-**Still open.** Brevo's complaints, bounces and unsubscribes are not synced back into
-the app. Signups stay closed until that is done.
+**Brevo sync (live since 2026-11-25).** `src/suppression.py` pulls Brevo's blocklist
+into the `suppressions` table at :50 every hour, ten minutes before each dispatch run
+(log: `/var/log/dailylitbits_suppression.log`). Complaints, hard bounces and
+unsubscribes are all covered; dispatch, signup and `send_via_brevo` each refuse a
+suppressed address. Checked 2026-12-28: 786 good runs, 3 failures (Brevo 522s on
+2026-12-24, each recovered the next hour), 26 complaints, 91 hard bounces and
+8 unsubscribes on file. This was the stated blocker for reopening signups; reopening
+(`SIGNUPS_OPEN`) is now a decision, not a dependency.
+
+Two gaps no sync can close: Gmail does not report spam complaints per address, so a
+Gmail reader who hits "Report spam" is probably never suppressed (the one-click
+unsubscribe header is the main defence there); and soft bounces are not blocklisted,
+which is normal.
