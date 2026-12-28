@@ -732,6 +732,12 @@ links were firing sends.
   per-IP limit, 3 an hour and 10 a day, with the IP stored only as a keyed hash.
 - The bot made its last signup POST at 04:51 UTC on 2026-11-25, minutes before the
   Turnstile widget went live, and has only loaded the homepage since.
+- **Signups reopened** (`SIGNUPS_OPEN=1` in `.env`) by 2026-12-16, when the first
+  post-cleanup signup arrived and confirmed. The exact date is not recorded: `.env` is
+  not in git. Confirmed open on 2026-12-28 with every protection above in place.
+  `DELIVERY_HOLD_SINCE` is still set, and is harmless to real readers, because
+  confirming through double opt-in releases the hold; it now only catches accounts
+  that never confirm.
 
 **Cleanup (2026-11-25).** All 1,043 flood accounts were deleted with their
 subscriptions and 3,225 event rows; the 6 pre-flood readers were checked unchanged
@@ -747,8 +753,8 @@ into the `suppressions` table at :50 every hour, ten minutes before each dispatc
 unsubscribes are all covered; dispatch, signup and `send_via_brevo` each refuse a
 suppressed address. Checked 2026-12-28: 786 good runs, 3 failures (Brevo 522s on
 2026-12-24, each recovered the next hour), 26 complaints, 91 hard bounces and
-8 unsubscribes on file. This was the stated blocker for reopening signups; reopening
-(`SIGNUPS_OPEN`) is now a decision, not a dependency.
+8 unsubscribes on file. This was the stated blocker for reopening signups, and it was
+met before they reopened (see Fixes).
 
 Two gaps no sync can close: Gmail does not report spam complaints per address, so a
 Gmail reader who hits "Report spam" is probably never suppressed (the one-click
