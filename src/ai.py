@@ -117,6 +117,11 @@ def generate_recap(current_text_chunk, previous_recap=None, model=None):
         You are a literary assistant analyzing a classic public domain novel.
         Summarize the following opening book excerpt in 2-3 sentences.
         Focus on identifying the main characters and the setting. Use specific names.
+
+        STYLE:
+        - Plain text only: no markdown, no asterisks, no headings, no bullet points.
+        - At most 60 words.
+        - Report what happens. No commentary on themes, tone or significance.
         
         CONTEXT: This is a fictional story (Public Domain). Do not censor literary themes.
         
@@ -136,10 +141,15 @@ def generate_recap(current_text_chunk, previous_recap=None, model=None):
         {current_text_chunk[:10000]}
         
         TASK:
-        Write a concise (2-3 sentences) summary of the NEW TEXT that integrates it with the STORY CONTEXT.
+        Write a concise (2-3 short sentences) summary of the NEW TEXT that integrates it with the STORY CONTEXT.
         - Explicitly name characters (e.g. use "Gregor", not "he").
         - Explain how the plot has advanced.
         - Start with "Previously:" or just the summary.
+
+        STYLE:
+        - Plain text only: no markdown, no asterisks, no headings, no bullet points.
+        - At most 60 words.
+        - Report what happens. No commentary on themes, tone or significance.
         """
 
     if use_claude:
