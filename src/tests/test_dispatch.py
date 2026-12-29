@@ -183,3 +183,92 @@ def test_the_email_carries_working_links(conn, reader, sent):
     assert f"/unsubscribe?token={security.generate_unsub_token(sub_id)}" in body
     assert f"/next?token={security.generate_next_token(sub_id)}" in body
     assert f"/profile?token={security.generate_dashboard_token(user_id)}" in body
+
+
+def _queue_next_book(conn, user_id):
+    conn.execute(
+        """INSERT INTO books (id, title, author, total_chunks, total_words, created_at)
+           VALUES ('pgnext', 'Next Book', 'Someone', 3, 900, '2026-01-01T00:00:00+00:00')""")
+    conn.execute(
+        """INSERT INTO books (id, title, author, total_chunks, total_words, created_at)
+           VALUES ('pgafter', 'After That', 'Someone', 3, 900, '2026-01-01T00:00:00+00:00')""")
+    conn.executemany(
+        """INSERT INTO subscriptions
+               (user_id, book_id, status, current_sequence, chunks_per_day,
+                delivery_hour, queue_position, created_at)
+           VALUES (?, ?, 'queued', 1, 2, 6, ?, '2026-01-02T00:00:00+00:00')""",
+        [(user_id, "pgnext", 1), (user_id, "pgafter", 2)])
+
+
+def _book_of(conn, sub_id):
+    return conn.execute("SELECT book_id FROM subscriptions WHERE id = ?",
+                        (sub_id,)).fetchone()["book_id"]
+
+
+def _statuses(conn, user_id):
+    return {r["book_id"]: r["status"] for r in conn.execute(
+        "SELECT book_id, status FROM subscriptions WHERE user_id = ?", (user_id,))}
+
+
+def test_a_dry_run_victory_promotes_nothing(conn, reader, sent, monkeypatch):
+    """A dry run on a finished book used to promote the queued one for real."""
+    monkeypatch.setattr(dispatch.ai, "get_recommendations", lambda *a, **k: [])
+    user_id, sub_id = reader
+    _queue_next_book(conn, user_id)
+    conn.execute("UPDATE subscriptions SET current_sequence = 11 WHERE id = ?", (sub_id,))
+
+    ok, message = dispatch.process_subscription(sub_id, trigger="next", conn=conn, dry_run=True)
+
+    assert ok and "[dry run]" in message
+    assert sent == []
+    statuses = _statuses(conn, user_id)
+    assert statuses.pop(_book_of(conn, sub_id)) == "active"
+    assert statuses == {"pgnext": "queued", "pgafter": "queued"}
+
+
+def test_a_failed_victory_send_changes_nothing_and_a_retry_promotes_once(
+        conn, reader, monkeypatch):
+    """The two-active-books bug: send fails, then the retry promoted a second book."""
+    monkeypatch.setattr(dispatch.ai, "get_recommendations", lambda *a, **k: [])
+    user_id, sub_id = reader
+    _queue_next_book(conn, user_id)
+    conn.execute("UPDATE subscriptions SET current_sequence = 11 WHERE id = ?", (sub_id,))
+    finished = _book_of(conn, sub_id)
+
+    monkeypatch.setattr(dispatch, "send_via_brevo", lambda *a, **k: False)
+    ok, _ = dispatch.process_subscription(sub_id, trigger="next", conn=conn)
+    assert not ok
+    assert _statuses(conn, user_id) == {finished: "active", "pgnext": "queued",
+                                        "pgafter": "queued"}
+
+    monkeypatch.setattr(dispatch, "send_via_brevo", lambda *a, **k: True)
+    ok, message = dispatch.process_subscription(sub_id, trigger="next", conn=conn)
+    assert ok, message
+    assert _statuses(conn, user_id) == {finished: "completed", "pgnext": "active",
+                                        "pgafter": "queued"}
+
+
+def test_victory_never_promotes_while_another_book_is_active(conn, reader, sent, monkeypatch):
+    monkeypatch.setattr(dispatch.ai, "get_recommendations", lambda *a, **k: [])
+    user_id, sub_id = reader
+    _queue_next_book(conn, user_id)
+    conn.execute("UPDATE subscriptions SET status = 'active' WHERE book_id = 'pgnext'")
+    conn.execute("UPDATE subscriptions SET current_sequence = 11 WHERE id = ?", (sub_id,))
+
+    ok, _ = dispatch.process_subscription(sub_id, trigger="next", conn=conn)
+
+    assert ok
+    assert _statuses(conn, user_id)["pgafter"] == "queued"
+
+
+def test_resending_a_victory_promotes_nothing(conn, reader, sent, monkeypatch):
+    monkeypatch.setattr(dispatch.ai, "get_recommendations", lambda *a, **k: [])
+    user_id, sub_id = reader
+    _queue_next_book(conn, user_id)
+    conn.execute("UPDATE subscriptions SET status = 'completed', current_sequence = 11 "
+                 "WHERE id = ?", (sub_id,))
+
+    ok, _ = dispatch.process_subscription(sub_id, trigger="next", conn=conn)
+
+    assert ok
+    assert _statuses(conn, user_id)["pgnext"] == "queued"

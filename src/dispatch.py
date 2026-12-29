@@ -449,31 +449,27 @@ def send_victory(conn, sub, book, email, dry_run=False):
             print("   [Victory] No AI picks; falling back to a random three.")
             suggestions = [dict(row) for row in random.sample(available, min(3, len(available)))]
 
-    # Promote whatever they queued next - in the order they put it in, not
-    # the order it happened to be added.
-    next_sub = conn.execute(
-        """SELECT * FROM subscriptions WHERE user_id = ? AND status = 'queued'
-           ORDER BY queue_position, created_at LIMIT 1""",
-        (sub["user_id"],)).fetchone()
+    # What they queued next - in the order they put it in, not the order it
+    # happened to be added. Only looked up here: nothing is written until the
+    # victory email has actually gone out (see below).
+    #
+    # Only a book that is finishing now hands over to the queue. 'completed'
+    # reaches this function too, to re-send a victory email, and must not
+    # promote anything; nor may anything be promoted while the reader already
+    # has another active book.
+    next_sub = None
+    already_active = conn.execute(
+        """SELECT 1 FROM subscriptions
+           WHERE user_id = ? AND status = 'active' AND id != ? LIMIT 1""",
+        (sub["user_id"], sub["id"])).fetchone()
+    if sub["status"] == "active" and not already_active:
+        next_sub = conn.execute(
+            """SELECT * FROM subscriptions WHERE user_id = ? AND status = 'queued'
+               ORDER BY queue_position, created_at LIMIT 1""",
+            (sub["user_id"],)).fetchone()
 
     next_title = None
     if next_sub:
-        # current_sequence is left alone. It used to be reset to 1 here, which
-        # silently restarted any book that had been read partway and set aside
-        # - switch_book keeps a book's place, and then finishing another book
-        # threw it away. A book never started is already at 1.
-        #
-        # created_at is still rewritten, because elsewhere it means "when did
-        # this book start arriving" - that is what the dashboard shows and
-        # what the victory email counts days from.
-        conn.execute(
-            """UPDATE subscriptions
-               SET status = 'active', created_at = ?, last_sent = NULL,
-                   queue_position = NULL
-               WHERE id = ?""", (utc_now(), next_sub["id"]))
-        events.record(conn, "resumed", subscription_id=next_sub["id"],
-                      book_id=next_sub["book_id"],
-                      sequence=next_sub["current_sequence"])
         row = conn.execute("SELECT title FROM books WHERE id = ?",
                            (next_sub["book_id"],)).fetchone()
         next_title = row["title"] if row else None
@@ -490,15 +486,38 @@ def send_victory(conn, sub, book, email, dry_run=False):
 
     if dry_run:
         return True, (f"[dry run] {subject} - {len(suggestions)} suggestion(s)"
-                      + (f", queued '{next_title}' promoted" if next_title else ""))
+                      + (f", would promote '{next_title}'" if next_title else ""))
 
+    # A failed send changes nothing, so the next attempt starts from the same
+    # state. Promoting first is what once left a reader with two active books:
+    # the send failed, the finished book stayed active, and the retry promoted
+    # the next one in the queue as well.
     if not send_via_brevo(email, subject, html_body):
         return False, "Failed to send victory email"
 
-    conn.execute("UPDATE subscriptions SET status = 'completed', last_sent = ? WHERE id = ?",
-                 (utc_now(), sub["id"]))
-    events.record(conn, "completed", subscription_id=sub["id"],
-                  book_id=sub["book_id"], sequence=sub["current_sequence"])
+    # Completion and handover land together or not at all.
+    with db.transaction(conn):
+        conn.execute("UPDATE subscriptions SET status = 'completed', last_sent = ? WHERE id = ?",
+                     (utc_now(), sub["id"]))
+        events.record(conn, "completed", subscription_id=sub["id"],
+                      book_id=sub["book_id"], sequence=sub["current_sequence"])
+        if next_sub:
+            # current_sequence is left alone. It used to be reset to 1 here,
+            # which silently restarted any book that had been read partway and
+            # set aside - switch_book keeps a book's place, and then finishing
+            # another book threw it away. A book never started is already at 1.
+            #
+            # created_at is still rewritten, because elsewhere it means "when
+            # did this book start arriving" - that is what the dashboard shows
+            # and what the victory email counts days from.
+            conn.execute(
+                """UPDATE subscriptions
+                   SET status = 'active', created_at = ?, last_sent = NULL,
+                       queue_position = NULL
+                   WHERE id = ?""", (utc_now(), next_sub["id"]))
+            events.record(conn, "resumed", subscription_id=next_sub["id"],
+                          book_id=next_sub["book_id"],
+                          sequence=next_sub["current_sequence"])
     return True, "Victory email sent."
 
 
